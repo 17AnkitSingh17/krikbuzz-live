@@ -10,7 +10,9 @@ import {
   getLeaderboard,
   getMyPredictions,
 } from '../controllers/predictionController.js';
+import { getMatchChat, postMatchChat } from '../controllers/chatController.js';
 import { requireAuth, requireAdmin } from '../middleware/auth.js';
+import { chatRateLimit } from '../middleware/chatRateLimit.js';
 
 const router = Router();
 
@@ -23,5 +25,9 @@ router.post('/:id/simulate', requireAuth, requireAdmin, triggerSimulateBall);
 router.post('/:id/predictions', requireAuth, submitPrediction);
 router.get('/:id/predictions/me', requireAuth, getMyPredictions);
 router.get('/:id/leaderboard', getLeaderboard);
+
+// M5 Realtime Fan Chat (rate limit + AI moderation)
+router.get('/:id/chat', getMatchChat);
+router.post('/:id/chat', requireAuth, chatRateLimit, postMatchChat);
 
 export default router;
