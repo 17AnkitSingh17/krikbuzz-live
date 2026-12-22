@@ -1,14 +1,47 @@
-const DEFAULT_GROQ_MODEL = process.env.GROQ_MODEL || 'openai/gpt-oss-20b';
-const DEFAULT_GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+const GROQ_MODEL_CHAIN = (
+  process.env.GROQ_MODELS ||
+  process.env.GROQ_MODEL ||
+  'qwen/qwen3.8-27b,openai/gpt-oss-20b,openai/gpt-oss-120b,allam-2-7b'
+)
+  .split(',')
+  .map((m) => m.trim())
+  .filter(Boolean);
+
+const GEMINI_MODEL_CHAIN = (
+  process.env.GEMINI_MODELS ||
+  process.env.GEMINI_MODEL ||
+  'gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.5-flash,gemma-4-31b-it,gemma-4-26b-a4b-it'
+)
+  .split(',')
+  .map((m) => m.trim())
+  .filter(Boolean);
+
+// Circuit breaker: Map<provider:model, cooldownUntilTimestamp>
+const modelCooldowns = new Map();
+
+function isCoolingDown(key) {
+  const until = modelCooldowns.get(key);
+  if (!until) return false;
+  if (Date.now() >= until) {
+    modelCooldowns.delete(key);
+    return false;
+  }
+  return true;
+}
+
+function setCooldown(key, errMsg) {
+  const isDailyLimit = /per day|RPD|daily|exceeded your current quota/i.test(errMsg);
+  const durationMs = isDailyLimit ? 10 * 60_000 : 60_000;
+  modelCooldowns.set(key, Date.now() + durationMs);
+}
 
 function cleanModelOutput(raw) {
   if (!raw) return null;
-  // Strip any <think>...</think> reasoning tags if emitted by a reasoning model
   const cleaned = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
   return cleaned || null;
 }
 
-async function callGroq({ systemPrompt, userPrompt, maxTokens, temperature, timeoutMs }) {
+async function callGroq({ model, systemPrompt, userPrompt, maxTokens, temperature, timeoutMs }) {
   const apiKey = process.env.GROQ_API_KEY?.trim();
   if (!apiKey) return null;
 
@@ -23,7 +56,7 @@ async function callGroq({ systemPrompt, userPrompt, maxTokens, temperature, time
         Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
-        model: DEFAULT_GROQ_MODEL,
+        model,
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
@@ -36,18 +69,19 @@ async function callGroq({ systemPrompt, userPrompt, maxTokens, temperature, time
 
     if (!res.ok) {
       const errBody = await res.text().catch(() => '');
-      throw new Error(`Groq HTTP ${res.status}: ${errBody.slice(0, 180)}`);
+      const err = new Error(`Groq (${model}) HTTP ${res.status}: ${errBody.slice(0, 160)}`);
+      err.status = res.status;
+      throw err;
     }
 
     const data = await res.json();
-    const content = data?.choices?.[0]?.message?.content;
-    return cleanModelOutput(content);
+    return cleanModelOutput(data?.choices?.[0]?.message?.content);
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function callGemini({ systemPrompt, userPrompt, maxTokens, temperature, timeoutMs }) {
+async function callGemini({ model, systemPrompt, userPrompt, maxTokens, temperature, timeoutMs }) {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) return null;
 
@@ -55,31 +89,43 @@ async function callGemini({ systemPrompt, userPrompt, maxTokens, temperature, ti
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${DEFAULT_GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const isGemma = model.startsWith('gemma-');
+
+    const body = isGemma
+      ? {
+          contents: [
+            {
+              role: 'user',
+              parts: [{ text: `${systemPrompt}\n\n${userPrompt}` }],
+            },
+          ],
+          generationConfig: {
+            maxOutputTokens: Math.max(maxTokens, 250),
+            temperature,
+          },
+        }
+      : {
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+          generationConfig: {
+            maxOutputTokens: Math.max(maxTokens, 250),
+            temperature,
+          },
+        };
+
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: systemPrompt }],
-        },
-        contents: [
-          {
-            role: 'user',
-            parts: [{ text: userPrompt }],
-          },
-        ],
-        generationConfig: {
-          maxOutputTokens: Math.max(maxTokens, 250),
-          temperature,
-        },
-      }),
+      body: JSON.stringify(body),
       signal: controller.signal,
     });
 
     if (!res.ok) {
       const errBody = await res.text().catch(() => '');
-      throw new Error(`Gemini HTTP ${res.status}: ${errBody.slice(0, 180)}`);
+      const err = new Error(`Gemini (${model}) HTTP ${res.status}: ${errBody.slice(0, 160)}`);
+      err.status = res.status;
+      throw err;
     }
 
     const data = await res.json();
@@ -108,20 +154,39 @@ export async function generateLLMText({
   timeoutMs = 6000,
 }) {
   const preferred = (process.env.LLM_PROVIDER || 'groq').toLowerCase();
-  const order = preferred === 'gemini' ? ['gemini', 'groq'] : ['groq', 'gemini'];
+  const hasGroq = Boolean(process.env.GROQ_API_KEY?.trim());
+  const hasGemini = Boolean(process.env.GEMINI_API_KEY?.trim());
 
-  for (const provider of order) {
+  const groqCandidates = hasGroq
+    ? GROQ_MODEL_CHAIN.map((model) => ({ provider: 'groq', model }))
+    : [];
+  const geminiCandidates = hasGemini
+    ? GEMINI_MODEL_CHAIN.map((model) => ({ provider: 'gemini', model }))
+    : [];
+
+  const candidates =
+    preferred === 'gemini'
+      ? [...geminiCandidates, ...groqCandidates]
+      : [...groqCandidates, ...geminiCandidates];
+
+  for (const { provider, model } of candidates) {
+    const key = `${provider}:${model}`;
+    if (isCoolingDown(key)) continue;
+
     try {
       const text =
         provider === 'groq'
-          ? await callGroq({ systemPrompt, userPrompt, maxTokens, temperature, timeoutMs })
-          : await callGemini({ systemPrompt, userPrompt, maxTokens, temperature, timeoutMs });
+          ? await callGroq({ model, systemPrompt, userPrompt, maxTokens, temperature, timeoutMs })
+          : await callGemini({ model, systemPrompt, userPrompt, maxTokens, temperature, timeoutMs });
 
       if (text) {
-        return { text, provider };
+        return { text, provider: `${provider}/${model}` };
       }
     } catch (err) {
-      console.warn(`LLM (${provider}) failed: ${err.message}`);
+      if (err.status === 429 || err.status === 404) {
+        setCooldown(key, err.message);
+      }
+      console.warn(`LLM fallback -> ${err.message}`);
     }
   }
 

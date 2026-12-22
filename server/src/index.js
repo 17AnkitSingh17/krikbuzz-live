@@ -13,6 +13,10 @@ import {
   scorePredictionsForOver,
   scoreRemainingInningsPredictions,
 } from './services/predictionService.js';
+import {
+  generateAndBroadcastBallCommentary,
+  generateAndBroadcastInningsSummary,
+} from './services/aiMatchService.js';
 
 const PORT = Number(process.env.PORT) || 5000;
 
@@ -23,17 +27,25 @@ async function start() {
     await ensureDemoMatch();
     await warmBallCache('demo');
 
-    // Wire M4 automatic prediction scoring on over & innings end
+    // Wire M4 (Predictions) + M6 (AI Commentary) + G2 (AI Innings Summary)
     registerSimulatorHooks({
+      onBallCreated: async (payload) => {
+        await generateAndBroadcastBallCommentary(payload);
+      },
       onOverCompleted: async (payload) => {
         await scorePredictionsForOver(payload);
       },
-      onInningsEnded: async ({ match, innings, cycleBalls }) => {
+      onInningsEnded: async ({ match, innings, cycleBalls, scoreboard }) => {
         await scoreRemainingInningsPredictions({
           matchId: match.matchId,
           cycle: match.currentCycle,
           innings,
           cycleBalls,
+        });
+        await generateAndBroadcastInningsSummary({
+          match,
+          innings,
+          scoreboard,
         });
       },
     });
