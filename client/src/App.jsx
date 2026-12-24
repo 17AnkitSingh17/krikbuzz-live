@@ -1,11 +1,25 @@
 import { useState } from 'react';
-import { CheckCircle2, AlertTriangle, Loader2, Sparkles, Trophy, MessageSquare, Target } from 'lucide-react';
+import {
+  CheckCircle2,
+  AlertTriangle,
+  Loader2,
+  Sparkles,
+  Trophy,
+  MessageSquare,
+  Target,
+} from 'lucide-react';
 import { AuthProvider } from './context/AuthContext';
 import { useMatchLive } from './hooks/useMatchLive';
 import Navbar from './components/Navbar';
 import AuthModal from './components/AuthModal';
 import ScoreboardCard from './components/ScoreboardCard';
 import BallFeed from './components/BallFeed';
+import InningsSummaryCard from './components/InningsSummaryCard';
+import AdminDirectorBar from './components/AdminDirectorBar';
+import PredictionsPanel from './components/PredictionsPanel';
+import LeaderboardPanel from './components/LeaderboardPanel';
+import ChatPanel from './components/ChatPanel';
+import AskMatchPanel from './components/AskMatchPanel';
 
 function MatchCentre() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -55,6 +69,9 @@ function MatchCentre() {
           </div>
         )}
 
+        {/* Admin-only Match Director Strip */}
+        <AdminDirectorBar matchId="demo" />
+
         {loading ? (
           <div className="flex flex-col items-center justify-center gap-3 py-24 text-slate-400">
             <Loader2 className="h-8 w-8 animate-spin text-emerald-400" />
@@ -75,16 +92,21 @@ function MatchCentre() {
           </div>
         ) : (
           <div className="grid gap-5 lg:grid-cols-12">
-            {/* Left/Primary Column: Scoreboard + Ball Feed */}
+            {/* Left / Primary Column: Scoreboard + AI Innings Highlights + Ball Feed */}
             <div className="space-y-5 lg:col-span-7">
               <ScoreboardCard match={match} scoreboard={scoreboard} />
+              <InningsSummaryCard summaries={inningsSummaries} />
               <BallFeed balls={balls} />
             </div>
 
-            {/* Right Column: Interactive Hub (Full modules wired in Step 8) */}
+            {/* Right Column: Interactive Hub */}
             <aside className="lg:col-span-5">
-              <div className="sticky top-20 rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
-                <div className="mb-4 grid grid-cols-4 gap-1 rounded-xl bg-slate-950 p-1 text-xs font-semibold">
+              <div className="sticky top-20 rounded-2xl border border-slate-800 bg-slate-900/70 p-4 shadow-xl">
+                <div
+                  role="tablist"
+                  aria-label="Match interactive tabs"
+                  className="mb-4 grid grid-cols-4 gap-1 rounded-xl bg-slate-950 p-1 text-xs font-semibold"
+                >
                   {[
                     { id: 'predict', label: 'Predict', Icon: Target },
                     { id: 'board', label: `Rank (${leaderboard.length})`, Icon: Trophy },
@@ -94,32 +116,44 @@ function MatchCentre() {
                     <button
                       key={id}
                       type="button"
+                      role="tab"
+                      aria-selected={activeTab === id}
                       onClick={() => setActiveTab(id)}
                       className={`flex items-center justify-center gap-1 rounded-lg py-2 transition ${
                         activeTab === id
-                          ? 'bg-emerald-500 text-slate-950'
+                          ? 'bg-emerald-500 text-slate-950 font-bold'
                           : 'text-slate-400 hover:text-white'
                       }`}
                     >
-                      <Icon className="h-3.5 w-3.5" />
+                      <Icon className="h-3.5 w-3.5 shrink-0" />
                       <span className="truncate">{label}</span>
                     </button>
                   ))}
                 </div>
 
-                <div className="rounded-xl border border-dashed border-slate-800 bg-slate-950/60 p-5 text-center text-xs text-slate-400">
-                  <p className="font-semibold text-slate-200">
-                    Interactive panel ({activeTab.toUpperCase()}) is hooked to live WebSocket data!
-                  </p>
-                  <p className="mt-1">
-                    Leaderboard entries: <strong className="text-white">{leaderboard.length}</strong> ·
-                    Chat msgs: <strong className="text-white">{chatMessages.length}</strong> ·
-                    AI Innings Summaries: <strong className="text-white">{inningsSummaries.length}</strong>
-                  </p>
-                  <p className="mt-2 text-emerald-400">
-                    Next step (Step 8) wires the full interactive Predictions, Chat, Ask AI, Highlights & Admin Director bar here.
-                  </p>
-                </div>
+                {activeTab === 'predict' && (
+                  <PredictionsPanel
+                    matchId="demo"
+                    scoreboard={scoreboard}
+                    balls={balls}
+                    leaderboard={leaderboard}
+                    onOpenAuth={() => setAuthModalOpen(true)}
+                  />
+                )}
+
+                {activeTab === 'board' && (
+                  <LeaderboardPanel leaderboard={leaderboard} onRefresh={refreshSnapshot} />
+                )}
+
+                {activeTab === 'chat' && (
+                  <ChatPanel
+                    matchId="demo"
+                    messages={chatMessages}
+                    onOpenAuth={() => setAuthModalOpen(true)}
+                  />
+                )}
+
+                {activeTab === 'ask' && <AskMatchPanel matchId="demo" />}
               </div>
             </aside>
           </div>
