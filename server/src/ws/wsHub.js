@@ -1,5 +1,11 @@
 import { WebSocketServer, WebSocket } from 'ws';
 import { Ball } from '../models/Ball.js';
+import {
+  initRedisPubSub,
+  publishMatchMessage,
+  closeRedisPubSub,
+  getPubSubStatus,
+} from '../services/redisPubSub.js';
 
 const MAX_CACHE_BALLS = 300;
 
@@ -102,8 +108,52 @@ function safeSend(ws, payloadStr) {
   }
 }
 
+function deliverBallToLocalSockets(matchId, ballObj, scoreboard = null) {
+  appendBallToCache(matchId, ballObj);
+
+  const room = matchRooms.get(matchId);
+  if (!room || room.size === 0) return;
+
+  const msg = formatBallWsMessage(ballObj, scoreboard, false);
+  const serialized = JSON.stringify(msg);
+
+  for (const ws of room) {
+    if (ws.readyState !== WebSocket.OPEN) continue;
+
+    if (ws.replaying) {
+      ws.liveBuffer.push({ seq: msg.seq, serialized });
+    } else if (msg.seq > ws.lastSentSeq) {
+      safeSend(ws, serialized);
+      ws.lastSentSeq = msg.seq;
+    }
+  }
+}
+
+function deliverEventToLocalSockets(matchId, payload) {
+  if (payload?.type === 'commentary_update' && payload.seq && payload.commentary) {
+    updateBallCommentaryInCache(matchId, payload.seq, payload.commentary);
+  }
+
+  const room = matchRooms.get(matchId);
+  if (!room || room.size === 0) return;
+
+  const serialized = JSON.stringify(payload);
+  for (const ws of room) {
+    safeSend(ws, serialized);
+  }
+}
+
 export function initWebSocketHub(httpServer) {
   wss = new WebSocketServer({ noServer: true });
+
+  // G1: Wire optional Redis Pub/Sub for horizontal multi-instance fanout
+  initRedisPubSub((remote) => {
+    if (remote.kind === 'ball' && remote.matchId && remote.ball) {
+      deliverBallToLocalSockets(remote.matchId, remote.ball, remote.scoreboard || null);
+    } else if (remote.kind === 'event' && remote.matchId && remote.payload) {
+      deliverEventToLocalSockets(remote.matchId, remote.payload);
+    }
+  });
 
   httpServer.on('upgrade', (request, socket, head) => {
     try {
@@ -206,34 +256,14 @@ export function initWebSocketHub(httpServer) {
 }
 
 export function broadcastBallLocal(matchId, ballObj, scoreboard = null) {
-  appendBallToCache(matchId, ballObj);
-
-  const room = matchRooms.get(matchId);
-  if (!room || room.size === 0) return;
-
-  const msg = formatBallWsMessage(ballObj, scoreboard, false);
-  const serialized = JSON.stringify(msg);
-
-  for (const ws of room) {
-    if (ws.readyState !== WebSocket.OPEN) continue;
-
-    if (ws.replaying) {
-      ws.liveBuffer.push({ seq: msg.seq, serialized });
-    } else if (msg.seq > ws.lastSentSeq) {
-      safeSend(ws, serialized);
-      ws.lastSentSeq = msg.seq;
-    }
-  }
+  const plain = typeof ballObj.toObject === 'function' ? ballObj.toObject() : ballObj;
+  deliverBallToLocalSockets(matchId, plain, scoreboard);
+  publishMatchMessage({ kind: 'ball', matchId, ball: plain, scoreboard });
 }
 
 export function broadcastEventLocal(matchId, payload) {
-  const room = matchRooms.get(matchId);
-  if (!room || room.size === 0) return;
-
-  const serialized = JSON.stringify(payload);
-  for (const ws of room) {
-    safeSend(ws, serialized);
-  }
+  deliverEventToLocalSockets(matchId, payload);
+  publishMatchMessage({ kind: 'event', matchId, payload });
 }
 
 export function getConnectedClientsCount(matchId) {
@@ -243,7 +273,10 @@ export function getConnectedClientsCount(matchId) {
   return total;
 }
 
-export function closeWebSocketHub() {
+export { getPubSubStatus };
+
+export async function closeWebSocketHub() {
   if (heartbeatTimer) clearInterval(heartbeatTimer);
   if (wss) wss.close();
+  await closeRedisPubSub();
 }

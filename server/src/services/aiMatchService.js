@@ -453,7 +453,7 @@ export async function generateAndBroadcastInningsSummary({ match, innings, score
     let summary = fallback.summary;
     let highlights = fallback.highlights;
 
-    if (hasConfiguredLLM()) {
+    if (hasConfiguredLLM() && getConnectedClientsCount(match.matchId) > 0) {
       const statsPayload = {
         innings,
         battingTeam: battingTeamName,

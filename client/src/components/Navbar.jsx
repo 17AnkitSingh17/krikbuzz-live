@@ -1,4 +1,14 @@
-import { Wifi, WifiOff, RefreshCw, LogIn, LogOut, ShieldCheck, Radio } from 'lucide-react';
+import {
+  Wifi,
+  WifiOff,
+  RefreshCw,
+  LogIn,
+  LogOut,
+  ShieldCheck,
+  Radio,
+  Bell,
+  BellRing,
+} from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 export default function Navbar({
@@ -7,6 +17,8 @@ export default function Navbar({
   offlineCountdown,
   onSimulateDrop,
   onOpenAuth,
+  wicketAlertsEnabled,
+  onToggleWicketAlerts,
 }) {
   const { user, isAuthenticated, isAdmin, logout } = useAuth();
 
@@ -68,7 +80,7 @@ export default function Navbar({
           </div>
         </div>
 
-        {/* Status + Offline Catch-Up Demo + Auth */}
+        {/* Status + Wicket Alerts + Offline Catch-Up Demo + Auth */}
         <div className="flex flex-wrap items-center gap-2">
           <div
             role="status"
@@ -78,6 +90,26 @@ export default function Navbar({
             <span className={`h-2 w-2 rounded-full ${st.dot}`} />
             <span className="font-mono">{st.label}</span>
           </div>
+
+          <button
+            type="button"
+            onClick={onToggleWicketAlerts}
+            title="Enable or disable live Wicket push notifications"
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+              wicketAlertsEnabled
+                ? 'border-rose-500/40 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25'
+                : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-rose-500/40 hover:text-rose-200'
+            }`}
+          >
+            {wicketAlertsEnabled ? (
+              <BellRing className="h-3.5 w-3.5 text-rose-400" />
+            ) : (
+              <Bell className="h-3.5 w-3.5" />
+            )}
+            <span className="hidden md:inline">
+              {wicketAlertsEnabled ? 'Wicket Alerts ON' : 'Wicket Alerts'}
+            </span>
+          </button>
 
           <button
             type="button"

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   AlertTriangle,
@@ -7,6 +7,7 @@ import {
   Trophy,
   MessageSquare,
   Target,
+  Flame,
 } from 'lucide-react';
 import { AuthProvider } from './context/AuthContext';
 import { useMatchLive } from './hooks/useMatchLive';
@@ -21,9 +22,16 @@ import LeaderboardPanel from './components/LeaderboardPanel';
 import ChatPanel from './components/ChatPanel';
 import AskMatchPanel from './components/AskMatchPanel';
 
+const WICKET_ALERTS_KEY = 'krikbuzz_wicket_alerts';
+
 function MatchCentre() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('predict');
+  const [wicketAlertsEnabled, setWicketAlertsEnabled] = useState(
+    () => localStorage.getItem(WICKET_ALERTS_KEY) === 'true'
+  );
+  const [wicketToast, setWicketToast] = useState(null);
+  const lastNotifiedSeqRef = useRef(0);
 
   const {
     match,
@@ -38,9 +46,62 @@ function MatchCentre() {
     offlineCountdown,
     lastSeq,
     replayBanner,
+    latestWicketEvent,
     simulateOfflineDrop,
     refreshSnapshot,
   } = useMatchLive('demo');
+
+  const handleToggleWicketAlerts = async () => {
+    if (wicketAlertsEnabled) {
+      setWicketAlertsEnabled(false);
+      localStorage.setItem(WICKET_ALERTS_KEY, 'false');
+      return;
+    }
+
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      if (Notification.permission === 'default') {
+        try {
+          await Notification.requestPermission();
+        } catch {
+          // Proceed with in-app wicket banner even if browser denies OS notifications
+        }
+      }
+    }
+
+    setWicketAlertsEnabled(true);
+    localStorage.setItem(WICKET_ALERTS_KEY, 'true');
+  };
+
+  // Trigger OS Notification + In-App Wicket Banner on every new live wicket
+  useEffect(() => {
+    if (!latestWicketEvent || latestWicketEvent.seq <= lastNotifiedSeqRef.current) return;
+    lastNotifiedSeqRef.current = latestWicketEvent.seq;
+
+    setWicketToast(latestWicketEvent);
+    const timer = setTimeout(() => setWicketToast(null), 5000);
+
+    if (
+      wicketAlertsEnabled &&
+      typeof window !== 'undefined' &&
+      'Notification' in window &&
+      Notification.permission === 'granted'
+    ) {
+      const scoreText = latestWicketEvent.score
+        ? `${latestWicketEvent.score.runs}/${latestWicketEvent.score.wickets} (${latestWicketEvent.score.overs} ov)`
+        : '';
+      try {
+        new Notification(`WICKET! ${latestWicketEvent.dismissedBatter} OUT`, {
+          body: `${latestWicketEvent.wicketType} by ${latestWicketEvent.bowler} (${latestWicketEvent.overBallLabel}) · ${scoreText}`,
+          icon: '/icon.svg',
+          tag: `wicket-${latestWicketEvent.seq}`,
+        });
+      } catch {
+        // Ignore notification errors in restricted contexts
+      }
+    }
+
+    return () => clearTimeout(timer);
+  }, [latestWicketEvent, wicketAlertsEnabled]);
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
@@ -50,9 +111,34 @@ function MatchCentre() {
         offlineCountdown={offlineCountdown}
         onSimulateDrop={simulateOfflineDrop}
         onOpenAuth={() => setAuthModalOpen(true)}
+        wicketAlertsEnabled={wicketAlertsEnabled}
+        onToggleWicketAlerts={handleToggleWicketAlerts}
       />
 
       <main className="mx-auto max-w-7xl px-4 py-5">
+        {/* Live Wicket Alert Toast */}
+        {wicketToast && (
+          <div
+            role="alert"
+            aria-live="assertive"
+            className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-rose-500/50 bg-rose-500/20 px-4 py-3 text-xs font-bold text-rose-100 shadow-lg shadow-rose-500/10"
+          >
+            <div className="flex items-center gap-2.5">
+              <Flame className="h-4 w-4 shrink-0 text-rose-400" />
+              <span>
+                WICKET! <strong>{wicketToast.dismissedBatter}</strong> ({wicketToast.wicketType}) b{' '}
+                <strong>{wicketToast.bowler}</strong> · Over {wicketToast.overBallLabel}
+                {wicketToast.score
+                  ? ` · Score ${wicketToast.score.runs}/${wicketToast.score.wickets}`
+                  : ''}
+              </span>
+            </div>
+            <span className="rounded bg-rose-500 px-2 py-0.5 font-mono text-[10px] uppercase text-white">
+              OUT
+            </span>
+          </div>
+        )}
+
         {/* Reconnect Replay Verification Toast */}
         {replayBanner && (
           <div
