@@ -2,10 +2,10 @@
 
 A production-ready, mobile-first real-time cricket broadcast application featuring sub-second WebSocket score updates, ordered reconnect replay, atomic over-runs predictions with live leaderboard scoring, rate-limited & AI-moderated fan chat, grounded "Ask the Match" Q&A with anti-hallucination guardrails, PWA offline scorecard caching, voice Q&A, wicket push alerts, and optional Redis Pub/Sub horizontal scaling.
 
-> **Live Demo Links** 
-> - **Frontend (Vercel):** `<VERCEL_LIVE_URL>`
-> - **Backend API (Render):** `<RENDER_API_URL>`
-> - **WebSocket Feed:** `wss://<RENDER_HOST>/ws?matchId=demo`
+> **Live Demo Links**
+> - **Frontend (Vercel):** https://krikbuzz-live-sooty-delta.vercel.app
+> - **Backend API (Render):** https://krikbuzz-live-23wk.onrender.com
+> - **WebSocket Feed:** `wss://krikbuzz-live-23wk.onrender.com/ws?matchId=demo`
 
 ---
 
