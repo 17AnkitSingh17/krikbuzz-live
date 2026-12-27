@@ -87,3 +87,24 @@ Ball persistence and WebSocket delivery (`type: 'ball'`) happen immediately with
 ## 5. Offline Resilience & PWA (`Bonus`)
 - `client/public/sw.js` caches the app shell (`index.html`, `manifest.webmanifest`, `icon.svg`) and applies a **network-first with cache fallback** strategy for `/api/matches*`, allowing fans to view the last synced scorecard even when offline.
 - Once connectivity returns, `useMatchLive.js` automatically reconnects with `?since=<lastSeq>` to replay every missed delivery.
+
+## 6. Data Model (MongoDB Atlas / Mongoose)
+
+| Collection | Key Fields | Critical Indexes & Purpose |
+| :--- | :--- | :--- |
+| `users` | `name`, `email`, `passwordHash`, `role` (`fan` \| `admin`) | Unique index on `email`; powers JWT auth and Admin RBAC. |
+| `matches` | `matchId`, `cycle`, `status`, `innings`, `score`, `wickets`, `overs`, `lastSeq`, `summaries[]` | Unique index on `matchId`; tracks always-live match state and cycle progression. |
+| `balls` | `matchId`, `cycle`, `seq`, `innings`, `over`, `ballInOver`, `batsman`, `bowler`, `totalRuns`, `isWicket`, `commentary` | Compound unique/sorted index on `{ matchId, seq }` for fast `?since=<seq>` replay and live scorecard computation. |
+| `predictions` | `matchId`, `cycle`, `userId`, `innings`, `over`, `bucket` (`0-5`\|`6-10`\|`11+`), `status`, `points` | Compound unique index on `{ matchId, cycle, userId, innings, over }` to enforce atomic 1-pick-per-over. |
+| `chatmessages` | `matchId`, `userId`, `userName`, `text`, `createdAt` | Indexed on `{ matchId, createdAt: -1 }` for fast room hydration; written only after passing rate limit and moderation. |
+
+---
+
+## 7. Key Engineering Trade-offs
+
+- **Native `ws` + Monotonic `seq` vs. Socket.io:** Chose raw `ws` for minimal framing overhead, explicit control over `liveBuffer` reconnect replay, and direct compatibility with standard WebSocket load scripts (`~4 ms` fanout spread across 50 clients).
+- **In-Memory 300-Ball Ring Cache + MongoDB Fallback vs. Kafka:** Keeps typical reconnect replays sub-millisecond in RAM without extra infrastructure cost, while still guaranteeing full durability via MongoDB if a client disconnects for >300 balls.
+- **Rate Limiter Before AI Moderation (`M5`):** Running the `5 msgs / 10s` sliding window *before* calling the LLM moderation API prevents spam floods from draining external API quotas.
+- **Non-Blocking Commentary Patches (`M6`):** Delivering the ball immediately with a deterministic line and patching AI commentary asynchronously via `commentary_update` ensures LLM latency never stalls live scoreboard updates.
+- **Optional Redis Pub/Sub (`G1`):** Keeps single-instance deployment zero-config on Render free tier while enabling horizontal multi-node WebSocket fanout simply by setting `REDIS_URL`.
+- **Free-Tier Hosting Trade-off:** Render's free web service spins down after inactivity (introducing a ~30–50s cold start on the first wake-up request), while MongoDB Atlas M0 and Vercel keep the app persistently reachable without manual intervention.

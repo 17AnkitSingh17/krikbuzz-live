@@ -142,3 +142,9 @@ npm run test:load       # 50-client WS fanout & reconnect replay benchmark
 | `WS` | `/ws?matchId=demo&since=<seq>` | Public | Real-time `ball`, `commentary_update`, `chat`, `leaderboard_update`, `innings_summary`, `match_reset` stream |
 
 For full system design, concurrency guarantees, and anti-hallucination architecture, see [`ARCHITECTURE.md`](./ARCHITECTURE.md).
+
+## AI Usage Log
+
+- **Coding & Architecture Assistance:** Used AI assistants to accelerate React/Express boilerplate, WebSocket replay edge-case checks, automated test scaffolding (`node:test`), and documentation structuring.
+- **Manual Engineering & Verification:** Designed and debugged the cricket state machine, per-match mutex locking, MongoDB Atlas deployment, Render/Vercel CORS & `wss://` wiring, and verified all 9 automated tests plus the 50-client WebSocket load test locally and in production Incognito mode.
+- **Runtime AI in Product:** Used Groq (primary) and Gemini (fallback) exclusively for non-blocking ball commentary, innings summaries, chat toxicity moderation, and grounded "Ask the Match" Q&A—all backed by deterministic fallbacks and numerical anti-hallucination verification.
